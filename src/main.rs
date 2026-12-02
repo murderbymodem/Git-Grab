@@ -47,7 +47,7 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Log in to GitHub so starred repos can be listed and the rate limit is higher
+    /// Log in to GitHub (or GitLab etc. with --site) for starred projects and private ones
     Login {
         /// Log in to another site instead of GitHub, e.g. gitlab.com or https://git.example.dev
         #[arg(long)]
@@ -204,7 +204,7 @@ fn init(path: &Path, archive_root: Option<&str>, force: bool) -> Result<()> {
     }
     std::fs::write(path, text)?;
     println!("Created {}", path.display());
-    println!("Next: edit it (archive_root, repos, [starred]), then run `login` and `run --dry-run`.");
+    println!("Next: edit it (archive_root, and project links at the bottom), then `run --dry-run`.");
     Ok(())
 }
 
@@ -253,10 +253,14 @@ fn status(config_path: &Path) -> Result<()> {
             let ok = if m.is_dir() { "reachable" } else { "NOT reachable" };
             println!("Mirror:       {} ({ok})", m.display());
         }
-        println!("Repos:        {} listed, {} account(s) followed", c.repos.len(), c.accounts.len());
+        println!("Projects:     {} listed, {} account(s) followed", c.all_repos().len(), c.accounts.len());
         match c.starred_enabled() {
-            Some(s) => println!("Starred:      on ({})", s.user.as_deref().unwrap_or("logged-in account")),
-            None => println!("Starred:      off"),
+            Some(s) => println!("GitHub stars: on ({})", s.user.as_deref().unwrap_or("logged-in account")),
+            None => println!("GitHub stars: off"),
+        }
+        if let Some(g) = c.gitlab_starred_enabled() {
+            let site = g.url.as_deref().unwrap_or(config::DEFAULT_GITLAB);
+            println!("GitLab stars: on ({site}, {})", g.user.as_deref().unwrap_or("logged-in account"));
         }
     }
     let api = cfg.as_ref().map(|c| c.api_url.clone()).unwrap_or_else(|| api_url(config_path));
@@ -352,38 +356,43 @@ fn run_once(cfg: &Config, dry_run: bool) -> Result<bool> {
 /// Skipped unless the star list was fetched this run and isn't empty, so an
 /// outage or a bad login can't empty the archive.
 fn remove_unstarred(cfg: &Config, built: &targets::Built, dry_run: bool, s: &mut archive::Summary) {
-    if !cfg.starred_enabled().is_some_and(|st| st.remove_unstarred) {
-        return;
-    }
-    let Some(starred) = &built.starred else {
-        warn!("not removing unstarred projects this time: the star list couldn't be read");
-        return;
-    };
-    if starred.is_empty() {
-        warn!("not removing unstarred projects: GitHub returned no stars at all (unstar-everything is ignored to be safe)");
-        return;
-    }
-    // Anything still starred, or archived for another reason, stays.
-    let mut keep = starred.clone();
-    keep.extend(built.targets.iter().map(|t| t.repo.to_lowercase()));
-    let site = cfg.source_folder(forge::GITHUB_HOST);
-    for root in std::iter::once(&cfg.archive_root).chain(cfg.mirrors.iter().filter(|m| m.is_dir())) {
-        archive::remove_unstarred(&root.join(&site), &keep, dry_run, s);
+    for list in built.star_lists.iter().filter(|l| l.remove_unstarred) {
+        let Some(starred) = &list.ids else {
+            warn!("not removing unstarred {} projects this time: the star list couldn't be read", list.label);
+            continue;
+        };
+        if starred.is_empty() {
+            warn!(
+                "not removing unstarred {} projects: no stars came back at all (unstar-everything is ignored to be safe)",
+                list.label
+            );
+            continue;
+        }
+        // Anything still starred, or archived for another reason, stays.
+        let mut keep = starred.clone();
+        keep.extend(built.targets.iter().map(|t| t.repo.to_lowercase()));
+        for root in std::iter::once(&cfg.archive_root).chain(cfg.mirrors.iter().filter(|m| m.is_dir())) {
+            archive::remove_unstarred(&root.join(&list.site_folder), &keep, dry_run, s);
+        }
     }
 }
 
 /// Whether anything in the config is on github.com.
 fn uses_github(cfg: &Config) -> bool {
     let on_github = |spec: &str, n| forge::Location::parse(spec, n).is_ok_and(|l| l.host == forge::GITHUB_HOST);
-    cfg.starred_enabled().is_some() || cfg.repos.iter().any(|r| on_github(&r.repo, 2)) || cfg.accounts.iter().any(|a| on_github(&a.url, 1))
+    cfg.starred_enabled().is_some()
+        || cfg.all_repos().iter().any(|r| on_github(&r.repo, 2))
+        || cfg.accounts.iter().any(|a| on_github(&a.url, 1))
 }
 
 /// Hosts other than github.com that the config uses.
 fn other_sites(cfg: &Config) -> Vec<String> {
+    let gitlab_stars = cfg.gitlab_starred_enabled().map(|g| g.url.clone().unwrap_or_else(|| config::DEFAULT_GITLAB.to_string()));
     let mut hosts: Vec<String> = cfg
-        .repos
+        .all_repos()
         .iter()
         .filter_map(|r| forge::Location::parse(&r.repo, 2).ok())
+        .chain(gitlab_stars.iter().filter_map(|u| forge::Location::parse(&format!("{}/x", u.trim_end_matches('/')), 1).ok()))
         .chain(cfg.accounts.iter().filter_map(|a| forge::Location::parse(&a.url, 1).ok()))
         .chain(cfg.sites.iter().filter_map(|s| forge::Location::parse(&format!("{}/x", s.url.trim_end_matches('/')), 1).ok()))
         .map(|l| l.host)

@@ -119,7 +119,7 @@ impl State {
 
 pub fn run(root: &Path, mirrors: &[PathBuf], targets: &[Target], dry_run: bool, summary: &mut Summary) {
     if targets.is_empty() {
-        warn!("no repos to check: add [[repo]] entries or enable [starred] in the config");
+        warn!("no projects to check: add links under [projects] at the bottom of the config, or enable [starred]");
     }
     // An unreachable mirror is skipped for this run, not an error: the next
     // run copies whatever it missed.

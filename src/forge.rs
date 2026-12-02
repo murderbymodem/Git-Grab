@@ -169,10 +169,6 @@ impl Forge {
         Ok(Forge { kind, host: host.to_string(), client })
     }
 
-    pub fn github(&self) -> Option<&Client> {
-        (self.kind == Kind::GitHub).then_some(&self.client)
-    }
-
     /// Gitea repos are always owner/name; web links may carry more (…/releases).
     pub fn normalize_repo_path(&self, path: &str) -> String {
         match self.kind {
@@ -310,6 +306,41 @@ impl Forge {
                     .map(|p| Listed { path: p.path_with_namespace, fork: p.forked_from_project.is_some(), archived: p.archived })
                     .collect())
             }
+        }
+    }
+
+    /// Projects starred by `user`, or by the logged-in account if `None`.
+    /// GitHub and GitLab only.
+    pub fn starred(&self, user: Option<&str>) -> Result<Vec<Listed>> {
+        match self.kind {
+            Kind::GitHub => Ok(self
+                .client
+                .starred(user)?
+                .into_iter()
+                .map(|r| Listed { path: r.full_name, fork: r.fork, archived: r.archived })
+                .collect()),
+            Kind::GitLab => {
+                let list: Vec<GitLabProject> = match user {
+                    Some(u) => self
+                        .pages(&format!("{}/users/{u}/starred_projects", self.api()), "per_page", 100)?
+                        .ok_or_else(|| anyhow!("no GitLab user \"{u}\" on {}", self.host))?,
+                    None => {
+                        if !self.client.has_token() {
+                            bail!(
+                                "listing your starred projects on {} needs a login: run `git-grab login --site https://{}`, or set `user` under [gitlab_starred]",
+                                self.host,
+                                self.host
+                            );
+                        }
+                        self.pages(&format!("{}/projects?starred=true", self.api()), "per_page", 100)?.unwrap_or_default()
+                    }
+                };
+                Ok(list
+                    .into_iter()
+                    .map(|p| Listed { path: p.path_with_namespace, fork: p.forked_from_project.is_some(), archived: p.archived })
+                    .collect())
+            }
+            Kind::Gitea => bail!("starred projects are supported on GitHub and GitLab; add Gitea/Forgejo projects with [[account]] or [projects]"),
         }
     }
 

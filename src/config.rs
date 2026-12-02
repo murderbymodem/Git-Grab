@@ -28,9 +28,15 @@ pub struct Config {
     pub interval_minutes: u64,
     #[serde(flatten)]
     pub defaults: RepoOptions,
-    /// Also archive the repos starred by an account.
+    /// Also archive the repos starred by a GitHub account.
     #[serde(default)]
     pub starred: Option<StarredConfig>,
+    /// Also archive the projects starred by a GitLab account (gitlab.com or self-hosted).
+    #[serde(default)]
+    pub gitlab_starred: Option<StarredConfig>,
+    /// A plain list of project links, kept at the bottom of the config.
+    #[serde(default)]
+    pub projects: Option<ProjectsConfig>,
     #[serde(default, rename = "repo")]
     pub repos: Vec<RepoConfig>,
     /// Users or organizations whose repos are all archived (any site).
@@ -94,6 +100,14 @@ pub struct RepoOptions {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsConfig {
+    /// Links to projects on any supported site, or owner/name for GitHub.
+    #[serde(default)]
+    pub links: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
 pub struct RepoConfig {
     /// "owner/name"
     pub repo: String,
@@ -107,6 +121,8 @@ pub struct RepoConfig {
 pub struct StarredConfig {
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// [gitlab_starred] only: the GitLab site (default https://gitlab.com).
+    pub url: Option<String>,
     /// Whose stars to use. Unset = the logged-in account (needs a token).
     pub user: Option<String>,
     /// Starred repos to skip, as owner/name wildcards (e.g. "someorg/*").
@@ -137,6 +153,8 @@ pub struct Effective {
     pub save_readme: bool,
 }
 
+pub const DEFAULT_GITLAB: &str = "https://gitlab.com";
+
 fn default_api_url() -> String {
     "https://api.github.com".into()
 }
@@ -150,10 +168,11 @@ fn yes() -> bool {
 const OPTION_KEYS: &[&str] =
     &["releases", "include_prereleases", "prereleases_if_no_release", "include_source", "keep_versions", "include", "exclude", "save_readme"];
 const TOP_KEYS: &[&str] = &[
-    "archive_root", "mirrors", "github_token", "api_url", "oauth_client_id", "interval_minutes", "starred", "repo", "account", "site",
+    "archive_root", "mirrors", "github_token", "api_url", "oauth_client_id", "interval_minutes", "starred", "gitlab_starred", "repo", "account", "site", "projects",
 ];
 const REPO_KEYS: &[&str] = &["repo", "folder"];
 const STARRED_KEYS: &[&str] = &["enabled", "user", "ignore", "include_forks", "include_archived", "remove_unstarred"];
+const GITLAB_STARRED_KEYS: &[&str] = &["enabled", "url", "user", "ignore", "include_forks", "include_archived", "remove_unstarred"];
 const ACCOUNT_KEYS: &[&str] = &["url", "ignore", "include_forks", "include_archived"];
 
 /// Rejects misspelled keys, which serde would otherwise silently ignore.
@@ -163,6 +182,13 @@ fn check_unknown_keys(text: &str) -> Result<()> {
     for k in table.keys() {
         if !known(k, TOP_KEYS) {
             bail!("unknown setting \"{k}\" in config");
+        }
+    }
+    if let Some(toml::Value::Table(s)) = table.get("gitlab_starred") {
+        for k in s.keys() {
+            if !known(k, GITLAB_STARRED_KEYS) {
+                bail!("unknown setting \"{k}\" in [gitlab_starred]");
+            }
         }
     }
     if let Some(toml::Value::Table(s)) = table.get("starred") {
@@ -251,8 +277,14 @@ impl Config {
         if let Some(s) = &self.starred {
             check_counts("[starred]", &s.options)?;
         }
+        if let Some(s) = &self.gitlab_starred {
+            check_counts("[gitlab_starred]", &s.options)?;
+            let url = s.url.as_deref().unwrap_or(DEFAULT_GITLAB);
+            crate::forge::Location::parse(&format!("{}/x", url.trim_end_matches('/')), 1)
+                .with_context(|| format!("[gitlab_starred] url {url}"))?;
+        }
         let mut folders = std::collections::HashSet::new();
-        for r in &self.repos {
+        for r in &self.all_repos() {
             crate::forge::Location::parse(&r.repo, 2).with_context(|| format!("[[repo]] {}", r.repo))?;
             check_counts(&r.repo, &r.options)?;
             let source = crate::forge::Location::parse(&r.repo, 2).map(|l| self.source_folder(&l.host)).unwrap_or_default();
@@ -279,6 +311,20 @@ impl Config {
 
     pub fn starred_enabled(&self) -> Option<&StarredConfig> {
         self.starred.as_ref().filter(|s| s.enabled)
+    }
+
+    pub fn gitlab_starred_enabled(&self) -> Option<&StarredConfig> {
+        self.gitlab_starred.as_ref().filter(|s| s.enabled)
+    }
+
+    /// Every individually listed project: [[repo]] entries, then [projects] links.
+    pub fn all_repos(&self) -> Vec<RepoConfig> {
+        let links = self.projects.iter().flat_map(|p| &p.links).filter(|l| !l.trim().is_empty());
+        self.repos
+            .iter()
+            .cloned()
+            .chain(links.map(|l| RepoConfig { repo: l.trim().to_string(), folder: None, options: RepoOptions::default() }))
+            .collect()
     }
 
     pub fn project_folder(&self, r: &RepoConfig) -> String {
@@ -336,8 +382,8 @@ mod tests {
     #[test]
     fn parses_example_config() {
         let cfg = Config::parse(example()).unwrap();
-        assert!(!cfg.repos.is_empty());
-        assert!(cfg.starred.is_some());
+        assert_eq!(cfg.all_repos().len(), 1); // the one active link
+        assert!(cfg.starred.is_some() && cfg.gitlab_starred.is_some());
     }
 
     #[test]
@@ -377,6 +423,25 @@ mod tests {
         assert_eq!(cfg.mirrors, [PathBuf::from(r"\\nas\software")]);
         assert!(Config::parse("archive_root = '/a'\nmirrors = ['/a/']").is_err());
         assert!(Config::parse("archive_root = '/a'\nmirrors = ['/b', '/B']").is_err());
+    }
+
+    #[test]
+    fn project_links_and_gitlab_stars() {
+        let cfg = Config::parse(
+            "archive_root = '/a'\n[gitlab_starred]\nurl = 'https://gitlab.example.org'\nremove_unstarred = true\n\
+             [[repo]]\nrepo = 'a/tool'\nreleases = 3\n\
+             [projects]\nlinks = ['https://gitlab.com/g/p', 'b/other', '  ']",
+        )
+        .unwrap();
+        let all = cfg.all_repos();
+        assert_eq!(all.iter().map(|r| r.repo.as_str()).collect::<Vec<_>>(), ["a/tool", "https://gitlab.com/g/p", "b/other"]);
+        assert_eq!(cfg.effective(&all[0].options).releases, 3);
+        assert_eq!(cfg.project_folder(&all[1]), "p");
+        assert!(cfg.gitlab_starred_enabled().unwrap().remove_unstarred);
+        // url belongs to [gitlab_starred] only; links are checked like [[repo]].
+        assert!(Config::parse("archive_root = '/a'\n[starred]\nurl = 'x'").is_err());
+        assert!(Config::parse("archive_root = '/a'\n[projects]\nlinks = ['nope']").is_err());
+        assert!(Config::parse("archive_root = '/a'\n[projects]\nlinks = ['a/x', 'b/x']").is_err()); // same folder
     }
 
     #[test]

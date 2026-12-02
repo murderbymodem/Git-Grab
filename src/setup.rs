@@ -168,8 +168,25 @@ fn first_time(config_path: &Path) -> Result<()> {
             (!u.is_empty()).then_some(Some(u))
         }
     };
-    let remove_unstarred = starred_user.is_some()
-        && yes_no("When you unstar a repo on GitHub, delete its archived files too?", false);
+    println!("\nGitLab works the same way: log in to gitlab.com (or your own GitLab site) and");
+    println!("every project you star there is archived too.");
+    let gitlab_site = if yes_no("Archive your starred GitLab projects?", false) {
+        let url = ask("GitLab site", crate::config::DEFAULT_GITLAB);
+        match crate::login_site(config_path, &url, false) {
+            Ok(_) => Some(url),
+            Err(e) => {
+                println!("  Login failed: {e:#}");
+                println!("  Skipping GitLab stars; set them up later with `git-grab login --site {url}`");
+                println!("  and `enabled = true` under [gitlab_starred] in the config.");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let remove_unstarred = (starred_user.is_some() || gitlab_site.is_some())
+        && yes_no("When you unstar a project, delete its archived files too?", false);
+    println!();
     println!("Add specific projects, one per line: owner/name for GitHub (e.g. BurntSushi/ripgrep),");
     println!("or paste a link from GitHub, GitLab, Gitea, Forgejo or Codeberg.");
     println!("Press Enter on an empty line when done.");
@@ -180,7 +197,7 @@ fn first_time(config_path: &Path) -> Result<()> {
             break;
         }
         match Location::parse(&r, 2) {
-            Ok(l) => repos.push(spec(&l)),
+            Ok(l) => repos.push(format!("{}/{}", l.base, l.path)),
             Err(e) => println!("  {e:#}"),
         }
     }
@@ -226,6 +243,7 @@ fn first_time(config_path: &Path) -> Result<()> {
         mirrors: &mirrors,
         starred_user: starred_user.as_ref().map(|u| u.as_deref()),
         remove_unstarred,
+        gitlab_site: gitlab_site.as_deref(),
         repos: &repos,
         accounts: &accounts,
         releases,
@@ -315,6 +333,9 @@ pub struct Answers<'a> {
     pub starred_user: Option<Option<&'a str>>,
     /// Delete archived files of repos that get unstarred.
     pub remove_unstarred: bool,
+    /// GitLab site whose stars (of the logged-in account) are archived.
+    pub gitlab_site: Option<&'a str>,
+    /// Project links, written to [projects] at the bottom.
     pub repos: &'a [String],
     pub accounts: &'a [String],
     pub releases: usize,
@@ -368,12 +389,22 @@ pub fn build_config(a: &Answers) -> String {
         a.remove_unstarred
     ));
     t.push_str("# ignore = [\"someorg/*\"]   # starred repos to skip\n");
-    for r in a.repos {
-        t.push_str(&format!("\n[[repo]]\nrepo = {}\n", q(r)));
+    t.push_str("\n[gitlab_starred]   # projects starred on GitLab (log in with `git-grab login --site URL`)\n");
+    match a.gitlab_site {
+        None => t.push_str("enabled = false\n# url = \"https://gitlab.com\"\n"),
+        Some(url) => t.push_str(&format!("enabled = true\nurl = {}\n", q(url))),
     }
+    t.push_str(&format!("remove_unstarred = {}\n", a.remove_unstarred));
     for acc in a.accounts {
         t.push_str(&format!("\n[[account]]   # every project of this user or organization\nurl = {}\n", q(acc)));
     }
+    t.push_str("\n# Links to projects on GitHub, GitLab, Gitea, Forgejo or Codeberg, one per line,\n");
+    t.push_str("# each in quotes with a comma after it. No login needed for public projects.\n");
+    t.push_str("[projects]\nlinks = [\n");
+    for r in a.repos {
+        t.push_str(&format!("  {},\n", q(r)));
+    }
+    t.push_str("]\n");
     t
 }
 
@@ -433,6 +464,7 @@ mod tests {
             mirrors: &[r"D:\Archive".to_string()],
             starred_user: Some(None),
             remove_unstarred: true,
+            gitlab_site: Some("https://gitlab.com"),
             repos: &repos,
             accounts: &["https://git.magicbean.dev/MagicBeanDev".to_string()],
             releases: 2,
@@ -444,7 +476,9 @@ mod tests {
         assert_eq!(cfg.defaults.keep_versions, Some(2));
         assert!(cfg.starred_enabled().unwrap().user.is_none());
         assert!(cfg.starred_enabled().unwrap().remove_unstarred);
-        assert_eq!(cfg.repos[0].repo, "BurntSushi/ripgrep");
+        assert_eq!(cfg.all_repos()[0].repo, "BurntSushi/ripgrep");
+        assert!(cfg.repos.is_empty()); // written as [projects] links
+        assert_eq!(cfg.gitlab_starred_enabled().unwrap().url.as_deref(), Some("https://gitlab.com"));
         assert_eq!(cfg.accounts[0].url, "https://git.magicbean.dev/MagicBeanDev");
 
         let text = build_config(&Answers {
@@ -452,6 +486,7 @@ mod tests {
             mirrors: &[],
             starred_user: Some(Some("someone")),
             remove_unstarred: false,
+            gitlab_site: None,
             repos: &[],
             accounts: &[],
             releases: 1,
@@ -459,6 +494,7 @@ mod tests {
         });
         let cfg = Config::parse(&text).unwrap();
         assert_eq!(cfg.starred_enabled().unwrap().user.as_deref(), Some("someone"));
+        assert!(cfg.gitlab_starred_enabled().is_none());
         assert!(cfg.defaults.exclude.is_empty() && cfg.defaults.keep_versions.is_none());
     }
 }

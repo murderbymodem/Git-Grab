@@ -46,8 +46,11 @@ It's a single program for Windows and Linux.
 - **Whole accounts.** Follow every project of a user or organization, such as
   `https://git.magicbean.dev/MagicBeanDev`, so new projects are picked up as
   they appear.
-- **Starred repos.** Log in once, and every repo you star on GitHub is
-  archived automatically. You can also follow another account's public stars.
+- **No login needed.** Paste project links into the list at the bottom of the
+  config, and that's it.
+- **Starred projects, on GitHub and GitLab.** Log in once, and every project you
+  star is archived automatically. You can also follow another account's public
+  stars.
 - **Hourly checks on Windows.** `task install` sets up a Task Scheduler job.
   On Linux, use a systemd timer or cron.
 - **Light on GitHub's rate limit.** Responses are cached, and unchanged data
@@ -84,8 +87,11 @@ It's a single program for Windows and Linux.
 3. **Double-click `git-grab.exe`.** A guided setup asks for:
    - where to save releases (for example `D:\Software`), plus an optional mirror
      such as `\\nas\software`
-   - your GitHub login
-   - whether to archive your starred repos, plus any other repos to include
+   - your GitHub login, and whether to archive your starred repos
+   - optionally your GitLab login (gitlab.com or your own GitLab), to archive
+     the projects you star there
+   - links to any other projects, and Gitea/Forgejo users or organizations to
+     follow
    - how many versions to keep
    - whether to check hourly in the background
 
@@ -182,19 +188,42 @@ The token is looked up in this order: `github_token` in the config, then the
 `GITHUB_TOKEN` or `GH_TOKEN` environment variable, then the saved login.
 `status` shows which one is in use. `logout` deletes the saved token.
 
-## Other sites: GitLab, Gitea, Forgejo, Codeberg
+## The simplest setup: a list of links
 
-Anywhere a project goes in the config, you can use `owner/name` for GitHub or
-paste a link from any supported site:
+No login is needed for public projects. Put links in the `[projects]` list at
+the bottom of `config.toml`, each in quotes with a comma after it:
+
+```toml
+[projects]
+links = [
+  "https://github.com/BurntSushi/ripgrep",
+  "https://gitlab.com/inkscape/inkscape",                   # subgroups work
+  "https://codeberg.org/forgejo/forgejo",
+  "https://git.magicbean.dev/MagicBeanDev/Longshot",
+]
+```
+
+GitHub projects can also be written as `owner/name`. A logged-in GitHub account
+is checked more often (5,000 requests an hour instead of 60), which matters if
+you follow many GitHub projects.
+
+To give one project its own settings, such as more versions or only some
+files, use a `[[repo]]` entry instead of a link:
 
 ```toml
 [[repo]]
-repo = "BurntSushi/ripgrep"                                # GitHub
-[[repo]]
-repo = "https://gitlab.com/inkscape/inkscape"              # GitLab (subgroups work)
-[[repo]]
-repo = "https://codeberg.org/forgejo/forgejo"              # Codeberg (Forgejo)
+repo = "https://github.com/PowerShell/PowerShell"
+releases = 2
+include = ["*.msi", "*.zip"]
+```
 
+## Other sites: GitLab, Gitea, Forgejo, Codeberg
+
+Links can point to any of these sites. To archive **every project of a Gitea
+or Forgejo instance's organization or user** (or a GitLab group), follow the
+account:
+
+```toml
 # Every project of a user or organization, on any of these sites.
 [[account]]
 url = "https://git.magicbean.dev/MagicBeanDev"
@@ -226,10 +255,10 @@ Differences between sites:
   archived is recognised by name. GitHub and Gitea also compare sizes.
 - Only GitHub provides checksums, which are verified.
 - GitLab's "upcoming" releases count as prereleases.
-- Starred repos are GitHub only. For other sites, use `[[account]]` or list
-  the projects.
+- Starred projects work on GitHub and GitLab. For Gitea and Forgejo, use
+  `[[account]]` or add links.
 
-## Starred repos
+## Starred projects (GitHub and GitLab)
 
 ```toml
 [starred]
@@ -242,20 +271,35 @@ remove_unstarred = false       # true: delete a repo's archived files once you u
 releases = 1                   # settings for starred repos only
 ```
 
-The list is fetched on every run, so a newly starred repo is picked up on the
-next check. Unstarring a repo stops new downloads. By default, what's already
+For GitLab, on gitlab.com or your own GitLab site, the same options go in
+`[gitlab_starred]`. Log in first with `git-grab login --site https://gitlab.com`,
+using a token with the `read_api` scope:
+
+```toml
+[gitlab_starred]
+enabled = true
+url = "https://gitlab.com"     # or your own GitLab site
+# user = "someone"             # someone else's public stars; leave out for your own
+remove_unstarred = false
+```
+
+The star lists are fetched on every run, so a newly starred project is picked up
+on the next check. A project with no releases yet gets no folder. The end of
+each run lists those projects. Unstarring a repo stops new downloads. By default, what's already
 archived is kept.
 
 **`remove_unstarred = true`** deletes an unstarred repo's folder on the next run,
 in the main archive and in every mirror. `run --dry-run` shows what it would
 remove first. To be safe:
-- Only repos archived *because* they were starred are removed. Anything in a
-  `[[repo]]` or `[[account]]` entry stays, even if you also unstar it.
+- Only projects archived *because* they were starred are removed. Anything in
+  the `[projects]` links, a `[[repo]]` or an `[[account]]` stays, even if you
+  also unstar it.
 - Nothing is removed in a run where the star list couldn't be fetched, or came
   back completely empty.
 - Only what Git-Grab downloaded is deleted: the release folders, README and
-  state file. Files you added yourself stay, and so does the folder holding them. A repo that's both starred and listed under `[[repo]]` uses its
-`[[repo]]` settings.
+  state file. Files you added yourself stay, and so does the folder holding them.
+
+A project that's both starred and listed in the config uses its listed settings.
 
 If two starred repos have the same name (`alice/tool` and `bob/tool`), the
 second one goes in `tool (bob)`. Each project folder records which repo it

@@ -55,31 +55,23 @@ include_source = false
 # exclude = ["*.sbom.json", "*.sig"]
 # include = ["*.zip", "*.msi"]
 # Keep a copy of each project's README (e.g. ripgrep\README.md) so you can tell
-# what a project is. Updated when it changes on GitHub.
+# what a project is. Updated when it changes.
 save_readme = true
 
 # ---- Other sites ----
-# Any [[repo]] or [[account]] can be on GitLab, Gitea, Forgejo or Codeberg:
-# paste a link to it. The kind of site is detected; to set it yourself (or add
-# a token for private projects, or use `login --site`), add a [[site]] entry:
+# Projects can be on GitHub, GitLab, Gitea, Forgejo or Codeberg: paste a link.
+# The kind of site is detected; to set it yourself, rename its archive folder,
+# or add a token for private projects (or use `login --site`), add a [[site]]:
 # [[site]]
 # url = "https://git.magicbean.dev"
 # type = "forgejo"      # "github" (Enterprise), "gitlab", "gitea" or "forgejo"
 # folder = "MagicBean"  # the site's folder in the archive (default: its host name)
 # token = "..."
 
-# ---- Whole accounts ----
-# Every project of a user or organization, on any site. New projects are
-# picked up automatically. Same options as [starred].
-# [[account]]
-# url = "https://git.magicbean.dev/MagicBeanDev"
-# ignore = ["MagicBeanDev/old-*"]
-# include_forks = false
-
-# ---- Starred repos ----
-# Archive every repo starred by an account, in addition to the [[repo]] list.
-# The list is re-read each run, so starring a repo on GitHub adds it automatically.
-# Repos listed under [[repo]] keep their own settings.
+# ---- Starred projects on GitHub ----
+# Archive every repo starred by a GitHub account (needs `git-grab login`, or set
+# `user` to follow someone's public stars). Re-read on every run, so starring a
+# repo adds it automatically.
 [starred]
 enabled = false
 # user = "someone"          # whose stars; leave out to use the logged-in account
@@ -87,24 +79,47 @@ enabled = false
 # include_forks = true
 # include_archived = true
 # Delete a repo's archived files (here and in mirrors) once you unstar it.
-# Repos also listed under [[repo]] or [[account]] are never removed.
+# Projects also listed under [projects], [[repo]] or [[account]] are never removed.
 # remove_unstarred = false
 # Settings for starred repos only (override the defaults above):
 # releases = 1
 # exclude = ["*.tar.gz"]
 
-# ---- Repositories ----
+# ---- Starred projects on GitLab ----
+# The same for a GitLab account, on gitlab.com or your own GitLab site. Log in
+# with `git-grab login --site https://gitlab.com` (or set `user` for someone's
+# public stars). Same options as [starred].
+[gitlab_starred]
+enabled = false
+# url = "https://gitlab.com"
+# user = "someone"
+# remove_unstarred = false
 
-# owner/name for GitHub, or a link to a project on any supported site.
-[[repo]]
-repo = "BurntSushi/ripgrep"          # project folder defaults to the repo name: "ripgrep"
+# ---- Every project of a Gitea/Forgejo instance or user ----
+# Follow all projects of an organization or user, on any site (handy for a
+# Gitea or Forgejo instance). New projects are picked up automatically.
+# Same ignore/fork/archived options as [starred]. Repeat for more accounts.
+# [[account]]
+# url = "https://git.magicbean.dev/MagicBeanDev"
+# ignore = ["MagicBeanDev/old-*"]
+# include_forks = false
 
-[[repo]]
-repo = "PowerShell/PowerShell"
-releases = 2
-keep_versions = 2
-include = ["*.msi", "*.zip"]          # only these files from this repo
+# ---- One project with its own settings ----
+# [[repo]] lets one project override the defaults above.
+# [[repo]]
+# repo = "https://github.com/PowerShell/PowerShell"
+# folder = "PowerShell"               # project folder (default: the repo name)
+# releases = 2
+# keep_versions = 2
+# include = ["*.msi", "*.zip"]          # only these files from this project
 
-[[repo]]
-repo = "keepassxreboot/keepassxc"
-folder = "KeePassXC"                 # custom project folder name
+# ---- Project links ----
+# The simplest way to use Git-Grab: paste links to projects on GitHub, GitLab,
+# Gitea, Forgejo or Codeberg, one per line, each in quotes with a comma after
+# it. No login is needed for public projects. (owner/name works for GitHub.)
+[projects]
+links = [
+  "https://github.com/BurntSushi/ripgrep",
+  # "https://gitlab.com/inkscape/inkscape",
+  # "https://git.magicbean.dev/MagicBeanDev/Longshot",
+]

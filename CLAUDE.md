@@ -28,7 +28,7 @@ Gitea/Forgejo into
 
 - `src/main.rs`: CLI (clap) and command handlers
 - `src/config.rs`: TOML config, option merging, unknown-key checks
-- `src/targets.rs`: builds the repo list from `[[repo]]`, `[[account]]` and starred repos; one connection per site
+- `src/targets.rs`: builds the repo list from `[projects]` links, `[[repo]]`, `[[account]]` and GitHub/GitLab star lists; one connection per site
 - `src/archive.rs`: download and sort logic, per-project state file, retention
 - `src/mirror.rs`: copies project folders from archive_root to the `mirrors` folders
 - `src/forge.rs`: site kinds (GitHub, GitLab, Gitea/Forgejo), repo/account address parsing,

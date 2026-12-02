@@ -54,11 +54,21 @@ impl<'a> Sites<'a> {
 
 pub struct Built {
     pub targets: Vec<Target>,
-    /// How many sources (sites, accounts, the star list) failed.
+    /// How many sources (sites, accounts, star lists) failed.
     pub failures: usize,
-    /// Every currently starred repo (lowercase "owner/name", before `ignore`
-    /// and other filters), if the star list was fetched successfully.
-    pub starred: Option<HashSet<String>>,
+    /// One per enabled star list ([starred] for GitHub, [gitlab_starred]).
+    pub star_lists: Vec<StarList>,
+}
+
+pub struct StarList {
+    /// e.g. "GitHub" or "gitlab.com"
+    pub label: String,
+    /// The site's folder in the archive.
+    pub site_folder: String,
+    /// Every currently starred project (lowercase `Location::id()`, before
+    /// `ignore` and other filters), if the list was fetched successfully.
+    pub ids: Option<HashSet<String>>,
+    pub remove_unstarred: bool,
 }
 
 /// Builds the repos to check.
@@ -67,7 +77,7 @@ pub fn build(cfg: &Config, cache: Option<PathBuf>) -> Built {
     let mut list = List::default();
     let mut failures = 0;
 
-    for r in &cfg.repos {
+    for r in &cfg.all_repos() {
         let Ok(loc) = Location::parse(&r.repo, 2) else { continue }; // validated when loading
         let Some(forge) = sites.get(&loc) else { continue };
         let path = forge.normalize_repo_path(&loc.path);
@@ -93,33 +103,45 @@ pub fn build(cfg: &Config, cache: Option<PathBuf>) -> Built {
         }
     }
 
-    let mut starred = None;
-    if let Some(s) = cfg.starred_enabled() {
-        let gh = Location { base: "https://github.com".into(), host: forge::GITHUB_HOST.into(), path: String::new() };
-        if let Some(forge) = sites.get(&gh) {
-            let listing = forge.github().map(|c| c.starred(s.user.as_deref()));
-            match listing {
-                Some(Ok(repos)) => {
-                    starred = Some(repos.iter().map(|r| r.full_name.to_lowercase()).collect());
-                    let repos = repos.into_iter().map(|r| Listed { path: r.full_name, fork: r.fork, archived: r.archived }).collect();
-                    let opts = cfg.effective(&s.options);
+    let github = Location { base: "https://github.com".into(), host: forge::GITHUB_HOST.into(), path: String::new() };
+    let mut star_lists = Vec::new();
+    for (star, site) in [
+        (cfg.starred_enabled(), Ok(github)),
+        (
+            cfg.gitlab_starred_enabled(),
+            cfg.gitlab_starred.as_ref().map_or(Ok(Location::parse("https://gitlab.com/x", 1).unwrap()), |g| {
+                let url = g.url.as_deref().unwrap_or(crate::config::DEFAULT_GITLAB);
+                Location::parse(&format!("{}/x", url.trim_end_matches('/')), 1)
+            }),
+        ),
+    ] {
+        let (Some(star), Ok(site)) = (star, site) else { continue };
+        let label = if site.host == forge::GITHUB_HOST { "GitHub".to_string() } else { site.host.clone() };
+        let mut entry =
+            StarList { label: label.clone(), site_folder: cfg.source_folder(&site.host), ids: None, remove_unstarred: star.remove_unstarred };
+        if let Some(forge) = sites.get(&site) {
+            match forge.starred(star.user.as_deref()) {
+                Ok(repos) => {
+                    let id = |path: &str| Location { path: path.to_string(), ..site.clone() }.id().to_lowercase();
+                    entry.ids = Some(repos.iter().map(|r| id(&r.path)).collect());
+                    let opts = cfg.effective(&star.options);
                     let before = list.targets.len();
-                    let n = list.add_listed(cfg, &gh, &forge, repos, &s.ignore, s.include_forks, s.include_archived, &opts);
+                    let n = list.add_listed(cfg, &site, &forge, repos, &star.ignore, star.include_forks, star.include_archived, &opts);
                     for t in &mut list.targets[before..] {
                         t.via_stars = true;
                     }
-                    info!("{n} repo(s) from stars");
+                    info!("{n} repo(s) from {label} stars");
                 }
-                Some(Err(e)) => {
-                    warn!("cannot list starred repos: {e:#}");
+                Err(e) => {
+                    warn!("cannot list starred projects on {label}: {e:#}");
                     failures += 1;
                 }
-                None => {}
             }
         }
+        star_lists.push(entry);
     }
     info!("{} repo(s) to check ({from_config} listed in the config)", list.targets.len());
-    Built { targets: list.targets, failures: failures + sites.failures, starred }
+    Built { targets: list.targets, failures: failures + sites.failures, star_lists }
 }
 
 #[derive(Default)]

@@ -128,6 +128,10 @@ impl Client {
         &self.api_url
     }
 
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
     fn request(&self, url: &str, accept: &str, etag: Option<&str>) -> Result<Response> {
         let mut req = self.http.get(url).header(ACCEPT, accept);
         if self.auth == AuthStyle::Bearer {
