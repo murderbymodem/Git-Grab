@@ -45,6 +45,11 @@ include_prereleases = false
 # With prereleases off: for a project that only publishes prereleases (e.g. just
 # nightly builds), archive its newest prereleases instead of nothing.
 prereleases_if_no_release = true
+# For a project with no releases at all (its files are only in the code, e.g.
+# "Download ZIP" projects), archive a zip of its code instead. Saved as
+# <Project>/<date>_<commit>/<Project>-<date>_<commit>.zip, and only again when
+# the code changes. keep_versions applies to these snapshots too.
+snapshot_if_no_release = false
 # Also save GitHub's auto-generated source zip (<Project>-<tag>-source.zip).
 include_source = false
 # Delete archived releases beyond the newest N. Leave out to keep everything.

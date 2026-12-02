@@ -162,6 +162,29 @@ fn archive_repo(root: &Path, t: &Target, dry_run: bool, summary: &mut Summary) -
     if fell_back {
         info!("{}: has only prereleases, so archiving its newest prerelease(s)", rc.repo);
     }
+    // No releases: optionally archive a zip of the code instead, as a release
+    // named after its commit (so retention and mirrors treat it the same).
+    let mut releases = releases;
+    let mut snapshot = false;
+    if releases.is_empty() && opts.snapshot_if_no_release {
+        match client.snapshot(&t.path) {
+            Ok(Some(s)) => {
+                log::debug!("{}: no releases, so archiving a snapshot of its code ({})", rc.repo, s.folder());
+                releases.push(Release {
+                    tag_name: s.folder(),
+                    draft: false,
+                    prerelease: false,
+                    published_at: Some(s.date.clone()),
+                    created_at: None,
+                    assets: vec![],
+                    source_zip: Some((s.zip_url, s.accept)),
+                });
+                snapshot = true;
+            }
+            Ok(None) => {}
+            Err(e) => warn!("{}: couldn't get a snapshot of its code: {e:#}", rc.repo),
+        }
+    }
     if releases.is_empty() {
         log::debug!("{}: no releases to archive", rc.repo);
         summary.no_releases.push(rc.repo.clone());
@@ -182,9 +205,10 @@ fn archive_repo(root: &Path, t: &Target, dry_run: bool, summary: &mut Summary) -
             fetch(client, summary, dry_run, &rc.repo, &dest, &asset.url, asset.accept, asset.size, asset.digest.as_deref());
         }
 
-        if opts.include_source {
+        if opts.include_source || snapshot {
             if let Some((url, accept)) = &rel.source_zip {
-                let dest = project_dir.join(&tag).join(sanitize(&format!("{project}-{}-source.zip", rel.tag_name)));
+                let name = if snapshot { format!("{project}-{}.zip", rel.tag_name) } else { format!("{project}-{}-source.zip", rel.tag_name) };
+                let dest = project_dir.join(&tag).join(sanitize(&name));
                 dirs.insert(tag.clone());
                 // Size isn't known ahead of time for generated archives; skip if present.
                 fetch(client, summary, dry_run, &rc.repo, &dest, url, accept, None, None);

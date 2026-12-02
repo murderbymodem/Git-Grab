@@ -85,6 +85,9 @@ pub struct RepoOptions {
     /// When prereleases are off and a project has only prereleases (e.g. just
     /// nightlies), archive its newest prereleases instead of nothing.
     pub prereleases_if_no_release: Option<bool>,
+    /// For a project with no releases at all, archive a zip of its code
+    /// (default branch) instead, re-taken when the code changes.
+    pub snapshot_if_no_release: Option<bool>,
     /// Also archive the site's auto-generated source zip.
     pub include_source: Option<bool>,
     /// Delete archived releases older than the newest N (only ones this tool downloaded).
@@ -146,6 +149,7 @@ pub struct Effective {
     pub releases: usize,
     pub include_prereleases: bool,
     pub prereleases_if_no_release: bool,
+    pub snapshot_if_no_release: bool,
     pub include_source: bool,
     pub keep_versions: Option<usize>,
     pub include: Vec<String>,
@@ -166,7 +170,7 @@ fn yes() -> bool {
 }
 
 const OPTION_KEYS: &[&str] =
-    &["releases", "include_prereleases", "prereleases_if_no_release", "include_source", "keep_versions", "include", "exclude", "save_readme"];
+    &["releases", "include_prereleases", "prereleases_if_no_release", "snapshot_if_no_release", "include_source", "keep_versions", "include", "exclude", "save_readme"];
 const TOP_KEYS: &[&str] = &[
     "archive_root", "mirrors", "github_token", "api_url", "oauth_client_id", "interval_minutes", "starred", "gitlab_starred", "repo", "account", "site", "projects",
 ];
@@ -366,6 +370,7 @@ impl Config {
             releases: o.releases.or(d.releases).unwrap_or(1),
             include_prereleases: o.include_prereleases.or(d.include_prereleases).unwrap_or(false),
             prereleases_if_no_release: o.prereleases_if_no_release.or(d.prereleases_if_no_release).unwrap_or(true),
+            snapshot_if_no_release: o.snapshot_if_no_release.or(d.snapshot_if_no_release).unwrap_or(false),
             include_source: o.include_source.or(d.include_source).unwrap_or(false),
             keep_versions: o.keep_versions.or(d.keep_versions),
             include: pick(&o.include, &d.include),

@@ -143,6 +143,25 @@ pub struct Asset {
     pub digest: Option<String>,
 }
 
+/// The latest commit on a project's default branch, and where to get a zip of it.
+#[derive(Debug)]
+pub struct Snapshot {
+    pub sha: String,
+    /// ISO-8601 commit time.
+    pub date: String,
+    pub zip_url: String,
+    pub accept: &'static str,
+}
+
+impl Snapshot {
+    /// Folder name for this snapshot: "2026-11-27_ab12cd3".
+    pub fn folder(&self) -> String {
+        let day = self.date.get(..10).unwrap_or(&self.date);
+        let short = self.sha.get(..7).unwrap_or(&self.sha);
+        format!("{day}_{short}")
+    }
+}
+
 /// A repo found in an account or stars, as its path on the site.
 #[derive(Debug)]
 pub struct Listed {
@@ -305,6 +324,49 @@ impl Forge {
                     .into_iter()
                     .map(|p| Listed { path: p.path_with_namespace, fork: p.forked_from_project.is_some(), archived: p.archived })
                     .collect())
+            }
+        }
+    }
+
+    /// The latest commit on the default branch, for archiving a project that
+    /// has no releases. `None` for an empty repository.
+    pub fn snapshot(&self, path: &str) -> Result<Option<Snapshot>> {
+        let api = self.api();
+        let str_at = |v: &serde_json::Value, ptr: &str| v.pointer(ptr).and_then(|x| x.as_str()).map(str::to_string);
+        match self.kind {
+            Kind::GitHub => {
+                let (repo, _): (serde_json::Value, _) = self.client.get_json(&format!("{api}/repos/{path}"))?;
+                let Some(branch) = str_at(&repo, "/default_branch") else { return Ok(None) };
+                let Some((c, _)) = self.client.get_json_opt::<serde_json::Value>(&format!("{api}/repos/{path}/commits/{branch}"))? else {
+                    return Ok(None);
+                };
+                let (Some(sha), Some(date)) = (str_at(&c, "/sha"), str_at(&c, "/commit/committer/date")) else { return Ok(None) };
+                let zip_url = format!("{api}/repos/{path}/zipball/{sha}");
+                Ok(Some(Snapshot { sha, date, zip_url, accept: "application/vnd.github+json" }))
+            }
+            Kind::GitLab => {
+                let id = encode_path(path);
+                let (p, _): (serde_json::Value, _) = self.client.get_json(&format!("{api}/projects/{id}"))?;
+                let Some(branch) = str_at(&p, "/default_branch") else { return Ok(None) };
+                let url = format!("{api}/projects/{id}/repository/commits/{}", encode_path(&branch));
+                let Some((c, _)) = self.client.get_json_opt::<serde_json::Value>(&url)? else { return Ok(None) };
+                let (Some(sha), Some(date)) = (str_at(&c, "/id"), str_at(&c, "/committed_date")) else { return Ok(None) };
+                let zip_url = format!("{api}/projects/{id}/repository/archive.zip?sha={sha}");
+                Ok(Some(Snapshot { sha, date, zip_url, accept: "*/*" }))
+            }
+            Kind::Gitea => {
+                let (repo, _): (serde_json::Value, _) = self.client.get_json(&format!("{api}/repos/{path}"))?;
+                if repo.get("empty").and_then(|e| e.as_bool()) == Some(true) {
+                    return Ok(None);
+                }
+                let Some(branch) = str_at(&repo, "/default_branch") else { return Ok(None) };
+                let Some((b, _)) = self.client.get_json_opt::<serde_json::Value>(&format!("{api}/repos/{path}/branches/{branch}"))?
+                else {
+                    return Ok(None);
+                };
+                let (Some(sha), Some(date)) = (str_at(&b, "/commit/id"), str_at(&b, "/commit/timestamp")) else { return Ok(None) };
+                let zip_url = format!("{api}/repos/{path}/archive/{sha}.zip");
+                Ok(Some(Snapshot { sha, date, zip_url, accept: "*/*" }))
             }
         }
     }
@@ -565,6 +627,12 @@ mod tests {
         assert_eq!(loc("someorg", 1).base, "https://github.com");
         assert_eq!(loc("https://github.com/someorg?tab=repositories", 1).path, "someorg");
         assert_eq!(loc("gitlab.com/group/subgroup", 1).path, "group/subgroup");
+    }
+
+    #[test]
+    fn snapshot_folder_names() {
+        let s = Snapshot { sha: "ab12cd34ef".into(), date: "2026-11-27T09:52:07Z".into(), zip_url: String::new(), accept: "*/*" };
+        assert_eq!(s.folder(), "2026-11-27_ab12cd3");
     }
 
     #[test]

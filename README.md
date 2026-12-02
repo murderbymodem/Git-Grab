@@ -66,7 +66,11 @@ It's a single program for Windows and Linux.
 - **Prereleases when there's nothing else.** Prereleases (betas, nightlies) are
   skipped by default. A project that only publishes prereleases gets its newest
   ones archived instead of nothing (`prereleases_if_no_release`, on by default).
-  A project with no releases at all gets no folder.
+- **Code snapshots for projects without releases.** Some projects only offer
+  "Download ZIP" of their code. With `snapshot_if_no_release = true`, such a
+  project gets a zip of its code in `<Project>\<date>_<commit>\`. A new one is
+  saved only when the code changes, and `keep_versions` limits how many are kept.
+  It's off by default; otherwise a project with no releases gets no folder.
 - **Mirrors.** Keep the archive in two (or more) places at once, such as a
   local drive plus a network share. Files are downloaded once and copied to
   each mirror. A mirror that's offline catches up on the next run.
