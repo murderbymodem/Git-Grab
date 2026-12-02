@@ -319,6 +319,18 @@ fn run_once(cfg: &Config, dry_run: bool) -> Result<bool> {
         s.pruned,
         archive::human(s.bytes)
     );
+    if !s.no_releases.is_empty() {
+        // Otherwise a newly starred repo without releases looks like it was ignored.
+        let mut names = s.no_releases.clone();
+        names.sort_by_key(|n| n.to_lowercase());
+        let shown = names.iter().take(15).cloned().collect::<Vec<_>>().join(", ");
+        let more = names.len().saturating_sub(15);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        info!(
+            "{} repo(s) have no releases to archive yet, so they have no folder: {shown}{more}",
+            names.len()
+        );
+    }
     if s.unstarred > 0 {
         let verb = if dry_run { "would be removed" } else { "removed" };
         info!("{} unstarred project(s) {verb}", s.unstarred);

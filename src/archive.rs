@@ -25,6 +25,8 @@ pub struct Summary {
     pub bytes: u64,
     /// Project folders removed because their repo was unstarred.
     pub unstarred: usize,
+    /// Repos checked that have no releases to archive (so no folder).
+    pub no_releases: Vec<String>,
     pub mirror: crate::mirror::Stats,
 }
 
@@ -161,7 +163,8 @@ fn archive_repo(root: &Path, t: &Target, dry_run: bool, summary: &mut Summary) -
         info!("{}: has only prereleases, so archiving its newest prerelease(s)", rc.repo);
     }
     if releases.is_empty() {
-        log::debug!("{}: no matching releases", rc.repo);
+        log::debug!("{}: no releases to archive", rc.repo);
+        summary.no_releases.push(rc.repo.clone());
         return Ok(());
     }
 
